@@ -1,0 +1,170 @@
+sudo mkdir -p /usr/local/share/man/man1
+
+sudo tee /usr/local/share/man/man1/mtxn.1 >/dev/null <<'EOF'
+.TH MTXN 1 "June 2026" "mtxn 1.0" "User Commands"
+.SH NAME
+mtxn \- advanced numeric Matrix rain animation for the terminal
+.SH SYNOPSIS
+.B mtxn
+.RI [ options ]
+.SH DESCRIPTION
+.B mtxn
+renders an advanced vertical numeric Matrix rain animation directly inside the terminal.
+
+Unlike
+.BR mtxc (1),
+which supports multiple character sets,
+.B mtxn
+is focused exclusively on numeric rain using digits from 0 through 9.
+
+It supports configurable frame rate, spawn density, color palettes, stream
+length, stream speed, pause/resume controls, terminal resize handling, and safe
+cleanup of terminal state on exit.
+
+The command is designed as a standalone Bash terminal effect and does not
+require third-party dependencies.
+.SH OPTIONS
+.TP
+.BR \-\-fps " " N
+Set the frames per second.
+
+Default:
+
+.B 24
+
+Example:
+
+.B mtxn --fps 30
+.TP
+.BR \-\-density " " N
+Set the stream spawn density from 0 to 100.
+
+Default:
+
+.B 35
+
+Higher values create a denser numeric Matrix effect.
+.TP
+.BR \-\-color " " NAME
+Set the color palette.
+
+Supported values:
+
+.B green, cyan, blue, purple, red, gold
+
+Default:
+
+.B green
+.TP
+.BR \-\-tail-min " " N
+Set the minimum stream length.
+
+Default:
+
+.B 8
+.TP
+.BR \-\-tail-max " " N
+Set the maximum stream length.
+
+Default:
+
+.B 30
+.TP
+.BR \-\-speed-min " " N
+Set the minimum stream delay.
+
+Default:
+
+.B 1
+
+Lower values make streams move more frequently.
+.TP
+.BR \-\-speed-max " " N
+Set the maximum stream delay.
+
+Default:
+
+.B 4
+
+Higher values allow slower streams.
+.TP
+.B \-\-no-alt-screen
+Draw directly on the current terminal screen instead of using the terminal's
+alternate screen buffer.
+
+By default,
+.B mtxn
+uses the alternate screen so the previous terminal content is restored after
+exit.
+.TP
+.B \-\-no-bold-head
+Disable bold white stream heads.
+.TP
+.BR \-\-help ", " \-h
+Show help text and exit.
+.SH CONTROLS
+.TP
+.B q
+Quit.
+.TP
+.B p
+Pause or resume the animation.
+.TP
+.B r
+Reset the screen and restart the streams.
+.SH EXAMPLES
+.TP
+Run with defaults:
+.B mtxn
+.TP
+Run a classic green numeric Matrix:
+.B mtxn --fps 30 --density 45 --color green
+.TP
+Run a dense cyan numeric Matrix:
+.B mtxn --fps 40 --density 60 --color cyan --tail-max 40
+.TP
+Run a gold numeric Matrix with longer trails:
+.B mtxn --fps 24 --density 30 --color gold --tail-min 12 --tail-max 45
+.TP
+Run a fast purple numeric Matrix:
+.B mtxn --fps 50 --density 70 --color purple --speed-min 1 --speed-max 2
+.TP
+Draw directly on the current terminal screen:
+.B mtxn --no-alt-screen
+.SH FILES
+.TP
+.B /usr/local/bin/mtxn
+Executable command.
+.TP
+.B /usr/local/share/man/man1/mtxn.1
+Manual page.
+.SH EXIT STATUS
+.TP
+.B 0
+Successful execution.
+.TP
+.B 1
+Invalid option, invalid argument, or unsupported terminal environment.
+.SH NOTES
+.B mtxn
+requires an interactive terminal.
+
+The command temporarily changes terminal mode to read single-key input without
+requiring Enter. It restores the terminal state when exiting normally or when
+interrupted.
+
+On macOS, local commands installed in
+.B /usr/local/bin
+commonly pair with local man pages installed in
+.BR /usr/local/share/man/man1 .
+.SH AUTHOR
+Written for the local
+.B mtxn
+terminal utility.
+.SH SEE ALSO
+.BR mtxc (1),
+.BR bash (1),
+.BR stty (1),
+.BR printf (1),
+.BR man (1)
+EOF

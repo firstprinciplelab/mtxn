@@ -1,0 +1,460 @@
+#!/usr/bin/env bash
+
+# mtxn - Advanced Numeric Matrix Rain
+# macOS-compatible Bash version
+#
+# Usage:
+#   mtxn
+#   mtxn --fps 30 --density 45 --color green
+#   mtxn --fps 40 --density 60 --color cyan --tail-max 40
+#
+# Controls:
+#   q  quit
+#   p  pause/resume
+#   r  reset screen
+
+FPS=24
+DENSITY=35
+COLOR="green"
+
+TAIL_MIN=8
+TAIL_MAX=30
+
+SPEED_MIN=1
+SPEED_MAX=4
+
+ALT_SCREEN=1
+BOLD_HEAD=1
+
+ROWS=24
+COLS=80
+
+HEAD_COLOR=231
+C1=154
+C2=46
+C3=34
+C4=22
+
+PAUSED=0
+RESIZE_REQUESTED=0
+CLEANED_UP=0
+OLD_STTY=""
+
+declare -a HEAD_POS
+declare -a SPEED
+declare -a TAIL
+declare -a ACTIVE
+declare -a TICK
+
+DIGITS=(0 1 2 3 4 5 6 7 8 9)
+DIGIT_COUNT=${#DIGITS[@]}
+
+usage() {
+  cat <<EOF
+mtxn - Advanced Numeric Matrix Rain
+
+Options:
+  --fps N              Frames per second. Default: 24
+  --density N          Spawn density 0-100. Default: 35
+  --color NAME         green, cyan, blue, purple, red, gold. Default: green
+
+  --tail-min N         Minimum stream length. Default: 8
+  --tail-max N         Maximum stream length. Default: 30
+
+  --speed-min N        Minimum stream delay. Default: 1
+  --speed-max N        Maximum stream delay. Default: 4
+
+  --no-alt-screen      Draw directly on the current terminal screen
+  --no-bold-head       Disable bold white stream heads
+
+  --help               Show this help message
+
+Controls:
+  q                    Quit
+  p                    Pause / resume
+  r                    Reset screen
+EOF
+}
+
+is_uint() {
+  [[ "$1" =~ ^[0-9]+$ ]]
+}
+
+die() {
+  printf 'mtxn: %s\n' "$1" >&2
+  exit 1
+}
+
+rand_range() {
+  local min="$1"
+  local max="$2"
+  local span
+
+  span=$((max - min + 1))
+  REPLY=$((RANDOM % span + min))
+}
+
+set_palette() {
+  case "$COLOR" in
+    green)
+      HEAD_COLOR=231
+      C1=154
+      C2=46
+      C3=34
+      C4=22
+      ;;
+
+    cyan)
+      HEAD_COLOR=231
+      C1=159
+      C2=51
+      C3=37
+      C4=24
+      ;;
+
+    blue)
+      HEAD_COLOR=231
+      C1=117
+      C2=39
+      C3=27
+      C4=18
+      ;;
+
+    purple)
+      HEAD_COLOR=231
+      C1=219
+      C2=129
+      C3=93
+      C4=54
+      ;;
+
+    red)
+      HEAD_COLOR=231
+      C1=203
+      C2=196
+      C3=124
+      C4=52
+      ;;
+
+    gold)
+      HEAD_COLOR=231
+      C1=226
+      C2=220
+      C3=178
+      C4=94
+      ;;
+
+    *)
+      die "unsupported color: $COLOR"
+      ;;
+  esac
+}
+
+get_size() {
+  local size
+
+  size="$(stty size 2>/dev/null)"
+
+  if [[ -n "$size" ]]; then
+    ROWS="${size%% *}"
+    COLS="${size##* }"
+  fi
+
+  if ! is_uint "$ROWS" || ((ROWS < 1)); then
+    ROWS=24
+  fi
+
+  if ! is_uint "$COLS" || ((COLS < 1)); then
+    COLS=80
+  fi
+}
+
+spawn_column() {
+  local col="$1"
+  local offset
+
+  rand_range 0 "$ROWS"
+  offset="$REPLY"
+
+  ACTIVE[$col]=1
+  HEAD_POS[$col]=$((0 - offset))
+
+  rand_range "$SPEED_MIN" "$SPEED_MAX"
+  SPEED[$col]="$REPLY"
+
+  rand_range "$TAIL_MIN" "$TAIL_MAX"
+  TAIL[$col]="$REPLY"
+
+  TICK[$col]=0
+}
+
+reset_columns() {
+  local c
+
+  get_size
+
+  HEAD_POS=()
+  SPEED=()
+  TAIL=()
+  ACTIVE=()
+  TICK=()
+
+  for ((c = 1; c <= COLS; c++)); do
+    ACTIVE[$c]=0
+    HEAD_POS[$c]=0
+
+    rand_range "$SPEED_MIN" "$SPEED_MAX"
+    SPEED[$c]="$REPLY"
+
+    rand_range "$TAIL_MIN" "$TAIL_MAX"
+    TAIL[$c]="$REPLY"
+
+    TICK[$c]=0
+  done
+
+  printf '\033[2J\033[H'
+}
+
+cleanup() {
+  if ((CLEANED_UP == 1)); then
+    return
+  fi
+
+  CLEANED_UP=1
+
+  printf '\033[0m'
+  printf '\033[?25h'
+
+  if ((ALT_SCREEN == 1)); then
+    printf '\033[?1049l'
+  else
+    printf '\n'
+  fi
+
+  if [[ -n "$OLD_STTY" ]]; then
+    stty "$OLD_STTY" 2>/dev/null
+  fi
+}
+
+on_resize() {
+  RESIZE_REQUESTED=1
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --fps)
+      [[ $# -lt 2 ]] && die "missing value for --fps"
+      FPS="$2"
+      shift 2
+      ;;
+
+    --density)
+      [[ $# -lt 2 ]] && die "missing value for --density"
+      DENSITY="$2"
+      shift 2
+      ;;
+
+    --color)
+      [[ $# -lt 2 ]] && die "missing value for --color"
+      COLOR="$2"
+      shift 2
+      ;;
+
+    --tail-min)
+      [[ $# -lt 2 ]] && die "missing value for --tail-min"
+      TAIL_MIN="$2"
+      shift 2
+      ;;
+
+    --tail-max)
+      [[ $# -lt 2 ]] && die "missing value for --tail-max"
+      TAIL_MAX="$2"
+      shift 2
+      ;;
+
+    --speed-min)
+      [[ $# -lt 2 ]] && die "missing value for --speed-min"
+      SPEED_MIN="$2"
+      shift 2
+      ;;
+
+    --speed-max)
+      [[ $# -lt 2 ]] && die "missing value for --speed-max"
+      SPEED_MAX="$2"
+      shift 2
+      ;;
+
+    --no-alt-screen)
+      ALT_SCREEN=0
+      shift
+      ;;
+
+    --no-bold-head)
+      BOLD_HEAD=0
+      shift
+      ;;
+
+    --help|-h)
+      usage
+      exit 0
+      ;;
+
+    *)
+      die "unknown option: $1"
+      ;;
+  esac
+done
+
+is_uint "$FPS" || die "--fps must be a positive integer"
+is_uint "$DENSITY" || die "--density must be an integer from 0 to 100"
+is_uint "$TAIL_MIN" || die "--tail-min must be a positive integer"
+is_uint "$TAIL_MAX" || die "--tail-max must be a positive integer"
+is_uint "$SPEED_MIN" || die "--speed-min must be a positive integer"
+is_uint "$SPEED_MAX" || die "--speed-max must be a positive integer"
+
+((FPS >= 1)) || die "--fps must be greater than 0"
+((FPS <= 120)) || die "--fps should not be greater than 120"
+((DENSITY >= 0 && DENSITY <= 100)) || die "--density must be between 0 and 100"
+((TAIL_MIN >= 1)) || die "--tail-min must be greater than 0"
+((TAIL_MAX >= TAIL_MIN)) || die "--tail-max must be greater than or equal to --tail-min"
+((SPEED_MIN >= 1)) || die "--speed-min must be greater than 0"
+((SPEED_MAX >= SPEED_MIN)) || die "--speed-max must be greater than or equal to --speed-min"
+
+if [[ ! -t 0 || ! -t 1 ]]; then
+  die "must be run inside an interactive terminal"
+fi
+
+set_palette
+
+OLD_STTY="$(stty -g 2>/dev/null)"
+
+trap cleanup EXIT
+trap on_resize WINCH
+trap 'exit 0' INT TERM
+
+stty -echo -icanon time 0 min 0 2>/dev/null
+
+if ((ALT_SCREEN == 1)); then
+  printf '\033[?1049h'
+fi
+
+printf '\033[?25l'
+printf '\033[2J\033[H'
+
+reset_columns
+
+if command -v awk >/dev/null 2>&1; then
+  FRAME_DELAY="$(awk -v fps="$FPS" 'BEGIN { printf "%.4f", 1 / fps }')"
+else
+  FRAME_DELAY="0.04"
+fi
+
+while true; do
+  if ((RESIZE_REQUESTED == 1)); then
+    RESIZE_REQUESTED=0
+    reset_columns
+  fi
+
+  if ((PAUSED == 1)); then
+    KEY=""
+    IFS= read -rsn1 -t 0.1 KEY
+
+    case "$KEY" in
+      q|Q)
+        exit 0
+        ;;
+
+      p|P|" ")
+        PAUSED=0
+        ;;
+
+      r|R)
+        reset_columns
+        ;;
+    esac
+
+    continue
+  fi
+
+  for ((c = 1; c <= COLS; c++)); do
+    if ((ACTIVE[$c] == 0)); then
+      if ((RANDOM % 100 < DENSITY)); then
+        spawn_column "$c"
+      fi
+
+      continue
+    fi
+
+    TICK[$c]=$((TICK[$c] + 1))
+
+    if ((TICK[$c] % SPEED[$c] != 0)); then
+      continue
+    fi
+
+    HEAD_POS[$c]=$((HEAD_POS[$c] + 1))
+
+    h="${HEAD_POS[$c]}"
+    len="${TAIL[$c]}"
+
+    erase_row=$((h - len - 1))
+
+    if ((erase_row >= 1 && erase_row <= ROWS)); then
+      printf '\033[%d;%dH ' "$erase_row" "$c"
+    fi
+
+    t1=$((len / 5))
+    t2=$((len / 2))
+    t3=$((len * 3 / 4))
+
+    for ((d = len; d >= 0; d--)); do
+      row=$((h - d))
+
+      if ((row < 1 || row > ROWS)); then
+        continue
+      fi
+
+      if ((d == 0)); then
+        shade="$HEAD_COLOR"
+      elif ((d <= t1)); then
+        shade="$C1"
+      elif ((d <= t2)); then
+        shade="$C2"
+      elif ((d <= t3)); then
+        shade="$C3"
+      else
+        shade="$C4"
+      fi
+
+      digit="${DIGITS[RANDOM % DIGIT_COUNT]}"
+
+      if ((d == 0 && BOLD_HEAD == 1)); then
+        printf '\033[1m\033[%d;%dH\033[38;5;%dm%s\033[22m' "$row" "$c" "$shade" "$digit"
+      else
+        printf '\033[%d;%dH\033[38;5;%dm%s' "$row" "$c" "$shade" "$digit"
+      fi
+    done
+
+    if ((h - len > ROWS)); then
+      ACTIVE[$c]=0
+    fi
+  done
+
+  printf '\033[0m'
+
+  KEY=""
+  IFS= read -rsn1 -t "$FRAME_DELAY" KEY
+
+  case "$KEY" in
+    q|Q)
+      exit 0
+      ;;
+
+    p|P|" ")
+      PAUSED=1
+      ;;
+
+    r|R)
+      reset_columns
+      ;;
+  esac
+done
